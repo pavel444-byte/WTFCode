@@ -2,6 +2,7 @@ import os
 import sys
 import subprocess
 import json
+import re
 import shlex
 import uuid
 import base64
@@ -1418,10 +1419,48 @@ def handle_lsp_command(command: str) -> str:
     arguments = parts[3:] or None
     return set_lsp_server_state(server, action == "on", arguments)
 
+def _split_context_command(command: str) -> List[str]:
+    """Protect Windows separators while letting shlex handle quotes and escaped spaces."""
+    fields = command.split(maxsplit=3)
+    if len(fields) != 4 or fields[1].lower() != "image" or fields[2].lower() not in ("add", "remove"):
+        return shlex.split(command)
+
+    path = fields[3]
+    # Prefer POSIX escapes for slash paths and ambiguous escaped punctuation.
+    # A drive, UNC prefix or relative backslash before a name indicates Windows.
+    absolute = re.match(r"""["']?(?:[A-Za-z]:\\|\\\\)""", path)
+    relative = "/" not in path and re.search(r"\\[\w.]", path)
+    if not (absolute or relative):
+        return shlex.split(command)
+
+    # Double literal separators before shlex consumes them. Keep single-quoted
+    # text verbatim and protect both leading UNC slashes even in double quotes.
+    protected = []
+    quote = None
+    chars = iter(path)
+    for char in chars:
+        if char == "\\" and quote != "'":
+            following = next(chars, "")
+            if following == "\\":
+                protected.append("\\\\" * 2)
+            elif following in ("'", '"') or following.isspace() or quote == '"':
+                protected.append("\\" + following)
+            else:
+                protected.append("\\\\" + following)
+            continue
+        if char in ("'", '"'):
+            if quote is None:
+                quote = char
+            elif quote == char:
+                quote = None
+        protected.append(char)
+    return fields[:3] + shlex.split("".join(protected))
+
+
 def handle_context_command(assistant: CodeAssist, command: str) -> str:
     """Handle /context commands for clearing and managing image context."""
     try:
-        parts = shlex.split(command)
+        parts = _split_context_command(command)
     except ValueError as exc:
         return f"Invalid /context command: {exc}"
 
