@@ -2,6 +2,7 @@ import os
 import sys
 import subprocess
 import json
+import itertools
 import shlex
 import uuid
 import base64
@@ -1420,8 +1421,16 @@ def handle_lsp_command(command: str) -> str:
 
 def handle_context_command(assistant: CodeAssist, command: str) -> str:
     """Handle /context commands for clearing and managing image context."""
+    lexer = shlex.shlex(command, posix=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
     try:
-        parts = shlex.split(command)
+        parts = list(itertools.islice(lexer, 3))
+        if len(parts) == 3 and parts[1].lower() == "image" and parts[2].lower() in ("add", "remove"):
+            # Keep Windows separators literal unless escaping spaces or quotes.
+            if not any(escape in command for escape in ("\\ ", "\\'", '\\"')):
+                lexer.escape = ""
+        parts.extend(lexer)
     except ValueError as exc:
         return f"Invalid /context command: {exc}"
 
